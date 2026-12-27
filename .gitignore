@@ -1,0 +1,6 @@
+dist/
+zhihu-deploy/
+双击-本地试玩.bat
+*.zip
+.DS_Store
+Thumbs.db

@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>过载轮盘 // OVERLOAD ROULETTE</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23070b14'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%2322d3ee' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='9' fill='%23ff3b5c'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="scene-canvas"></canvas>
+
+    <!-- Subtle atmosphere overlays -->
+    <div id="vignette"></div>
+    <div id="damage-flash"></div>
+    <div id="glitch-overlay"></div>
+
+    <!-- Top HUD -->
+    <header id="top-hud" class="hidden">
+      <div class="hud-panel dealer-panel">
+        <div class="panel-header">
+          <span class="entity-tag danger">AI 对手 // NUL-09</span>
+          <span id="dealer-status-badge" class="status-pill hidden">EMP 锁定</span>
+        </div>
+        <div id="dealer-hp" class="hp-bar"></div>
+        <div id="dealer-items-strip" class="mini-item-strip" title="AI 对手当前持有道具"></div>
+      </div>
+
+      <div class="hud-panel center-panel">
+        <div class="stage-row">
+          <span id="stage-label" class="stage-tag">主线 1/3 · 热身局</span>
+          <div id="wave-stepper" class="wave-stepper" title="击穿全部 3 轮即主线通关，随后可安全撤离或开启无尽 ×2">
+            <span class="step-dot active">1</span>
+            <span class="step-line"></span>
+            <span class="step-dot">2</span>
+            <span class="step-line"></span>
+            <span class="step-dot">3</span>
+          </div>
+          <span id="protocol-badge" class="protocol-pill hidden"></span>
+        </div>
+        <div class="bounty-row">
+          <span class="bounty-label">博弈积分</span>
+          <span id="bounty-value" class="bounty-num">10,000 CR</span>
+          <span id="mult-badge" class="mult-tag">×1.0</span>
+        </div>
+        <div class="chamber-hud">
+          <span class="chamber-label">弹仓</span>
+          <div id="shell-counts" class="shell-counts">
+            <span class="shell-live">● <b id="live-count">0</b> 过载</span>
+            <span class="shell-sep">/</span>
+            <span class="shell-blank">○ <b id="blank-count">0</b> 安全</span>
+          </div>
+          <span class="goal-hint">破 3 轮通关</span>
+        </div>
+      </div>
+
+      <div class="hud-panel util-panel">
+        <div class="util-buttons">
+          <button id="btn-math" class="icon-btn math-btn" title="开关实时概率分析 HUD [P]">Σ</button>
+          <button id="btn-mute" class="icon-btn" title="开关音效 [M]">🔊</button>
+          <button id="btn-rules" class="icon-btn" title="玩法规则 [H]">?</button>
+          <button id="btn-restart-top" class="icon-btn" title="重新开局 [R]">↻</button>
+        </div>
+        <div class="best-mini">最高 <span id="hud-best">0 CR</span></div>
+      </div>
+    </header>
+
+    <!-- Multi-line Battle & Dialogue Log (retains last 4 entries!) -->
+    <div id="battle-log" class="hidden" aria-live="polite"></div>
+
+    <!-- Optional Live Probability Analyzer HUD (toggle via Σ or P, great for math videos!) -->
+    <div id="math-hud" class="hidden">
+      <div class="math-head">Σ 实时条件概率分析</div>
+      <div class="math-row"><span>过载 P(红)</span><b id="math-p-live" class="danger-txt">50.0%</b></div>
+      <div class="math-row"><span>安全 P(蓝)</span><b id="math-p-blank" class="cyan-txt">50.0%</b></div>
+      <div class="math-row"><span>信息熵 H</span><b id="math-entropy">1.00 bit</b></div>
+      <div id="math-advice" class="math-advice">最优建议：评估道具或观察概率</div>
+    </div>
+
+    <div id="center-banner" class="hidden">
+      <div id="center-banner-title">装填弹仓</div>
+      <div id="center-banner-sub">3 过载 · 2 安全</div>
+    </div>
+
+    <!-- Scanner / Action feedback toast -->
+    <div id="scan-callout" class="hidden"></div>
+
+    <!-- Hijack selection prompt -->
+    <div id="hijack-bar" class="hidden">
+      <div class="hijack-head">
+        <span>⚡ 黑客抓手已就绪：点击下方或桌上高亮的对手道具立刻窃取使用</span>
+        <button id="btn-hijack-cancel" class="mini-cancel-btn">取消</button>
+      </div>
+      <div id="hijack-choices" class="hijack-choices"></div>
+    </div>
+
+    <!-- 3D Hover Tooltip -->
+    <div id="tooltip" class="hidden">
+      <div class="tip-head">
+        <span id="tip-icon"></span>
+        <span id="tip-name"></span>
+        <span id="tip-key" class="tip-key"></span>
+      </div>
+      <div id="tip-desc"></div>
+    </div>
+
+    <!-- Bottom Player HUD -->
+    <footer id="bottom-hud" class="hidden">
+      <div class="player-row">
+        <div class="player-meta">
+          <div class="panel-header">
+            <span class="entity-tag cyan">YOU // 挑战者</span>
+            <span id="player-buffs" class="buff-strip"></span>
+          </div>
+          <div id="player-hp" class="hp-bar"></div>
+          <div id="passives-strip" class="passives-strip"></div>
+        </div>
+
+        <div id="turn-actions" class="turn-actions">
+          <button id="btn-shoot-dealer" class="act-btn act-dealer" disabled>
+            <span class="act-title">射向对手</span>
+            <span class="act-sub">红芯扣血 · [Q]</span>
+          </button>
+          <button id="btn-shoot-self" class="act-btn act-self" disabled>
+            <span class="act-title">射向自己</span>
+            <span class="act-sub">蓝芯连动 · [E]</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="items-dock">
+        <div class="dock-label">战术道具（可点桌上 3D 物件或下方快捷键）</div>
+        <div id="player-items-bar" class="items-bar"></div>
+      </div>
+    </footer>
+
+    <!-- Start Title Overlay -->
+    <div id="title-screen" class="modal-backdrop">
+      <div class="title-card">
+        <div class="title-kicker">CYBER PROBABILITY DUEL · THREE.JS 3D</div>
+        <h1 class="game-title">过载轮盘</h1>
+        <div class="title-en">OVERLOAD ROULETTE</div>
+        <p class="title-tagline">算清每一颗红蓝电容芯的条件概率，用 8 种桌面黑客道具击穿赛博 AI。连破 3 轮即主线通关，亦可开启积分 ×2 无限挑战。</p>
+
+        <div class="quick-rules-grid">
+          <div class="qr-item">
+            <span class="qr-dot live"></span>
+            <div><b>红芯 · 过载</b><br>击中扣 1 格护盾（超频扣 2 格）</div>
+          </div>
+          <div class="qr-item">
+            <span class="qr-dot blank"></span>
+            <div><b>蓝芯 · 安全</b><br>射向自己零伤害，且<b>继续连动</b>！</div>
+          </div>
+          <div class="qr-item">
+            <span class="qr-dot gold"></span>
+            <div><b>通关与无尽</b><br>连破 <b>3 轮</b>即通关撤离，或选 <b>×2 无尽</b>冲榜</div>
+          </div>
+        </div>
+
+        <div class="title-records">
+          <div class="rec-box">
+            <span class="rec-label">历史最高积分</span>
+            <span id="title-best-bounty" class="rec-val">0 CR</span>
+          </div>
+          <div class="rec-box">
+            <span class="rec-label">最高通关轮次</span>
+            <span id="title-best-wave" class="rec-val">0 轮</span>
+          </div>
+          <div class="rec-box">
+            <span class="rec-label">已解锁称号</span>
+            <span id="title-best-rank" class="rec-val">初入暗室</span>
+          </div>
+        </div>
+
+        <div class="title-cta-row">
+          <button id="btn-start" class="primary-btn">接入协议 · START DUEL</button>
+        </div>
+
+        <div class="compliance-note">纯虚构科幻概率博弈模拟 · 仅供娱乐与数学思维体验 · 支持键鼠与触屏</div>
+      </div>
+    </div>
+
+    <!-- Victory / Endless Choice Modal -->
+    <div id="double-modal" class="modal-backdrop hidden">
+      <div class="decision-card">
+        <div id="double-kicker" class="decision-kicker">MAIN CLEAR // 主线 3/3 轮已通关</div>
+        <h2 id="double-title" class="decision-title">🏆 主线通关！撤离还是积分 ×2？</h2>
+        <div class="decision-pot">
+          <span class="pot-label">当前已锁定通关积分</span>
+          <span id="double-current-pot" class="pot-val">64,000 CR</span>
+        </div>
+        <p id="double-flavor" class="decision-desc">
+          你已击败主线全部 3 轮 AI！现在可以<b>「安全撤离」</b>直接通关结算并写入最高纪录；或选择<b>「积分 ×2」</b>抽取 1 枚永久肉鸽芯片挑战无尽协议（若无尽落败，本局未撤离积分清零）。
+        </p>
+        <div class="decision-actions">
+          <button id="btn-cashout" class="secondary-btn">
+            <span>安全撤离 · 通关结算</span>
+            <small>锁定当前积分并颁发称号</small>
+          </button>
+          <button id="btn-double" class="danger-btn">
+            <span>积分 ×2 · 无尽挑战</span>
+            <small id="double-next-pot">目标积分 128,000 CR + 永久芯片</small>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3-Choice Passive Chip Modal -->
+    <div id="chip-modal" class="modal-backdrop hidden">
+      <div class="chip-card">
+        <div class="decision-kicker">ENDLESS PROTOCOL // 肉鸽芯片 3 选 1</div>
+        <h2 class="decision-title">装配永久强化芯片</h2>
+        <p class="decision-desc">本次无尽远征期间永久生效，可与桌面道具触发联动。</p>
+        <div id="chip-choices" class="chip-grid"></div>
+      </div>
+    </div>
+
+    <!-- End / Report Modal -->
+    <div id="end-modal" class="modal-backdrop hidden">
+      <div class="report-card">
+        <div id="end-kicker" class="decision-kicker">SESSION TERMINATED</div>
+        <h2 id="end-title" class="report-title">高压击穿</h2>
+        <div id="end-rank-badge" class="rank-badge">【电刑常客】</div>
+        <p id="end-comment" class="report-comment"></p>
+
+        <div class="report-stats">
+          <div class="stat-cell"><span>最终锁定积分</span><b id="stat-bounty">0 CR</b></div>
+          <div class="stat-cell"><span>通过轮次</span><b id="stat-waves">0 / 3 轮</b></div>
+          <div class="stat-cell"><span>精准命中 / 开火</span><b id="stat-acc">0 / 0</b></div>
+          <div class="stat-cell"><span>自射蓝芯连动</span><b id="stat-self-safe">0 次</b></div>
+          <div class="stat-cell wide"><span>Σ 数学期望决策准确率</span><b id="stat-math-acc">--</b></div>
+        </div>
+
+        <div id="end-new-record" class="new-record hidden">★ 刷新历史最高积分纪录！</div>
+
+        <div class="report-actions">
+          <button id="btn-play-again" class="primary-btn">再来一把 [R]</button>
+          <button id="btn-back-title" class="secondary-btn small">返回大厅</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Rules Reference Modal -->
+    <div id="rules-modal" class="modal-backdrop hidden">
+      <div class="rules-card">
+        <div class="rules-header">
+          <h3>《过载轮盘》战术与概率手册</h3>
+          <button id="btn-rules-close" class="icon-btn">✕</button>
+        </div>
+        <div class="rules-body">
+          <div class="rules-section">
+            <h4>胜负与通关条件</h4>
+            <ul>
+              <li><b>主线通关</b>：连续击败第 1、2、3 轮 AI（每轮将其护盾降至 0）即完成主线通关，可立刻<b>安全撤离结算</b>；也可开启<b>「积分 ×2 无尽协议」</b>冲更高分。</li>
+              <li><b>失败结束</b>：任意一轮你的护盾电量归零即过载失败，本局结束。</li>
+            </ul>
+          </div>
+          <div class="rules-section">
+            <h4>核心概率规则</h4>
+            <ul>
+              <li>每次装弹公示<b>红芯（过载）</b>与<b>蓝芯（安全）</b>数量，随后随机打乱装入高压脉冲炮。</li>
+              <li><b>射向对手</b>：红芯扣 1 血（超频扣 2 血）；蓝芯空响，回合结束。</li>
+              <li><b>射向自己</b>：蓝芯零伤害且<b>立刻再动一回合</b>（当 P(蓝) &gt; 50% 时是数学最优解！）；红芯自伤并结束回合。</li>
+            </ul>
+          </div>
+          <div class="rules-section">
+            <h4>8 种 3D 桌面道具</h4>
+            <div id="rules-items-list" class="rules-items-grid"></div>
+          </div>
+          <div class="rules-section">
+            <h4>快捷键（电脑端）</h4>
+            <p class="hotkey-line"><code>1</code>–<code>8</code> 使用道具 · <code>Q</code> 射向对手 · <code>E</code> 射向自己 · <code>P</code> 开关概率 HUD · <code>M</code> 静音 · <code>R</code> 重开</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
